@@ -12,7 +12,7 @@ from typing import Optional
 
 from app import queue_store
 from app.download_service import DownloadCancelled, DownloadFailed, kill_process, run_download
-from app.library_service import LibraryError, cleanup_job_dir, prepare_tracks, save_to_library
+from app.library_service import LibraryError, cleanup_job_dir, prepare_tracks
 from app.paths import MAX_DOWNLOAD_WORKERS
 
 logger = logging.getLogger("videodl.worker")
@@ -155,7 +155,7 @@ def _process_job(job: dict, owner: str) -> None:
     _finalize_queue_job(refreshed, owner)
 
 
-def _mark_completed(job_id: str, *, library_path: str | None = None, manifest: dict | None = None) -> None:
+def _mark_completed(job_id: str, *, manifest: dict | None = None) -> None:
     fields: dict = {
         "status": "completed",
         "finishedAt": _utcnow(),
@@ -163,8 +163,6 @@ def _mark_completed(job_id: str, *, library_path: str | None = None, manifest: d
         "leaseExpiresAt": None,
         "error": None,
     }
-    if library_path is not None:
-        fields["libraryPath"] = library_path
     if manifest is not None:
         fields["manifest"] = manifest
     queue_store.update_job(job_id, db_path=_db_path, **fields)
@@ -197,13 +195,9 @@ def _finalize_queue_job(job: dict, owner: str) -> None:
             tracks,
             cover_path=job.get("coverPath"),
         )
-        library_dir = save_to_library(
-            job["album"].get("artist") or "",
-            job["album"].get("title") or "",
-            prepared,
-        )
-        cleanup_job_dir(job_id)
-        _mark_completed(job_id, library_path=str(library_dir))
+        # Files stay in the job directory for later download; the job is
+        # removed (and its files cleaned up) from the queue page.
+        _mark_completed(job_id, manifest={"tracks": tracks})
     except LibraryError as exc:
         queue_store.update_job(
             job_id,
@@ -227,15 +221,15 @@ def _finalize_queue_job(job: dict, owner: str) -> None:
         )
 
 
-def save_one_off_job(job_id: str, ordered_tracks: list[dict]) -> dict:
-    """Tag + save a readyForReview one-off job."""
+def finalize_one_off_job(job_id: str, ordered_tracks: list[dict]) -> dict:
+    """Tag a readyForReview one-off job in place; download it from the review page."""
     job = queue_store.get_job(job_id, db_path=_db_path)
     if not job:
         raise LibraryError("Job not found", status_code=404)
     if job["status"] != "readyForReview":
         raise LibraryError(f"Job is not ready for review (status={job['status']})", status_code=409)
     if job["mode"] != "oneOff":
-        raise LibraryError("Only one-off jobs can be saved from review", status_code=400)
+        raise LibraryError("Only one-off jobs can be finalized from review", status_code=400)
 
     manifest_tracks = (job.get("manifest") or {}).get("tracks") or []
     by_id = {t["id"]: t for t in manifest_tracks}
@@ -246,28 +240,15 @@ def save_one_off_job(job_id: str, ordered_tracks: list[dict]) -> dict:
             raise LibraryError(f"Unknown track id: {track.get('id')}")
         resolved.append({"id": source["id"], "path": source["path"], "title": track.get("title") or source["title"]})
 
-    queue_store.update_job(job_id, db_path=_db_path, status="finalizing", cancelRequested=False)
-    try:
-        prepared = prepare_tracks(
-            job_id,
-            job["album"],
-            resolved,
-            cover_path=job.get("coverPath"),
-        )
-        library_dir = save_to_library(
-            job["album"].get("artist") or "",
-            job["album"].get("title") or "",
-            prepared,
-        )
-        cleanup_job_dir(job_id)
-        _mark_completed(
-            job_id,
-            library_path=str(library_dir),
-            manifest={"tracks": resolved},
-        )
-    except LibraryError:
-        queue_store.update_job(job_id, db_path=_db_path, status="readyForReview")
-        raise
+    prepared = prepare_tracks(
+        job_id,
+        job["album"],
+        resolved,
+        cover_path=job.get("coverPath"),
+    )
+    queue_store.update_job(job_id, db_path=_db_path, manifest={"tracks": resolved})
+    _mark_completed(job_id, manifest={"tracks": resolved})
+    del prepared
 
     refreshed = queue_store.get_job(job_id, db_path=_db_path)
     assert refreshed is not None

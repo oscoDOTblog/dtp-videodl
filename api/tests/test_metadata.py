@@ -23,7 +23,6 @@ from app import queue_store
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MAX_DOWNLOAD_WORKERS", "0")
-    monkeypatch.setenv("MUSIC_LIBRARY_ROOT", str(tmp_path / "music"))
 
     import app.paths as paths
 
@@ -31,7 +30,6 @@ def client(tmp_path, monkeypatch):
     paths.JOBS_DIR = tmp_path / "jobs"
     paths.OUT_DIR = tmp_path / "out"
     paths.QUEUE_DB_PATH = tmp_path / "queue.sqlite3"
-    paths.MUSIC_LIBRARY_ROOT = tmp_path / "music"
     paths.COOKIES_DIR = tmp_path / "cookies"
     paths.COOKIES_FILE = paths.COOKIES_DIR / "cookies.txt"
     paths.COOKIES_META_FILE = paths.COOKIES_DIR / "cookies.meta.json"

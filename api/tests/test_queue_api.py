@@ -21,7 +21,6 @@ from app import queue_store
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MAX_DOWNLOAD_WORKERS", "0")
-    monkeypatch.setenv("MUSIC_LIBRARY_ROOT", str(tmp_path / "music"))
 
     # Rebind path constants used by the store / API for this test process.
     import app.paths as paths
@@ -30,7 +29,6 @@ def client(tmp_path, monkeypatch):
     paths.JOBS_DIR = tmp_path / "jobs"
     paths.OUT_DIR = tmp_path / "out"
     paths.QUEUE_DB_PATH = tmp_path / "queue.sqlite3"
-    paths.MUSIC_LIBRARY_ROOT = tmp_path / "music"
     paths.COOKIES_DIR = tmp_path / "cookies"
     paths.COOKIES_FILE = paths.COOKIES_DIR / "cookies.txt"
     paths.COOKIES_META_FILE = paths.COOKIES_DIR / "cookies.meta.json"
@@ -62,7 +60,7 @@ def test_enqueue_list_and_get(client):
     job = response.json()
     assert job["status"] == "queued"
     assert job["mode"] == "queue"
-    assert "libraryPath" not in job
+    assert "hasFiles" in job
 
     listed = test_client.get("/queue/jobs")
     assert listed.status_code == 200
@@ -89,7 +87,7 @@ def test_invalid_mode(client):
     assert response.status_code == 400
 
 
-def test_save_rejects_wrong_status(client):
+def test_zip_rejects_wrong_status(client):
     test_client, db = client
     created = test_client.post(
         "/queue/jobs",
@@ -101,10 +99,10 @@ def test_save_rejects_wrong_status(client):
         },
     ).json()
     response = test_client.post(
-        f"/queue/jobs/{created['id']}/save",
+        f"/queue/jobs/{created['id']}/zip",
         json={"orderedTracks": [{"id": 1, "title": "Song", "path": ""}]},
     )
-    assert response.status_code in {400, 409, 500}
+    assert response.status_code in {400, 404, 409}
 
 
 def test_cancel_queued(client):

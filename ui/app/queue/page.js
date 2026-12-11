@@ -123,7 +123,7 @@ export default function QueuePage() {
           <div>
             <h1 className={styles.title}>Current Queue</h1>
             <p className={styles.subtitle}>
-              One-off and background downloads into DTP Tunes
+              One-off and background MP3 downloads
             </p>
           </div>
           <div className={styles.headerActions}>
@@ -210,17 +210,14 @@ export default function QueuePage() {
                 )}
 
                 {job.error && <div className={styles.jobError}>{job.error}</div>}
-                {job.hasLibraryPath && (
-                  <div className={styles.meta}>Saved to library</div>
-                )}
 
                 <div className={styles.actions}>
                   {job.status === "readyForReview" && (
                     <Link href={`/order?jobId=${job.id}`} className={styles.primaryButton}>
-                      Review & save
+                      Review & download
                     </Link>
                   )}
-                  {(job.hasLibraryPath || job.status === "readyForReview") && (
+                  {job.hasFiles && (
                     <button
                       className={styles.secondaryButton}
                       disabled={busy || downloadingId === job.id}

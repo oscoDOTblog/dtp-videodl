@@ -1,40 +1,32 @@
 # VideoDL
 
-Download playlists and tracks from YouTube, SoundCloud, and other yt-dlp-supported sites as MP3 albums, then save them into the shared **DTP Tunes** music library. Next.js UI + Python FastAPI backend with a durable SQLite download queue.
+Download playlists and tracks from YouTube, SoundCloud, and other yt-dlp-supported sites as tagged MP3s you download straight from the browser. Next.js UI + Python FastAPI backend with a durable SQLite download queue. No shared music library, no server-side library writes.
 
 ## Features
 
 - **Load metadata**: Paste a playlist/track URL and review/edit album metadata and cover art
-- **One-off download**: Download with live progress → reorder/edit tracks → **Save to DTP Tunes**
-- **Queue mode**: Add jobs to a durable background queue; the worker tags and atomically saves into DTP Tunes
-- **Current Queue** page with progress, cancel, retry, and history cleanup
-- **Upload** page to drop existing MP3s into the mounted Navidrome / DTP Tunes library
-- Shared host music folder with dtp-tunes via `MUSIC_HOST_PATH`
+- **One-off download**: Download with live progress → reorder/edit tracks → **Download as MP3/ZIP**
+- **Queue mode**: Add jobs to a durable background queue; the worker tags files in place
+- **Current Queue** page with progress, cancel, retry, re-download, and history cleanup
+- YouTube cookies for login-required content (dtp-os sync or manual upload)
+- Public YouTube channel catalog export used by the dtp-os Twitch panel
 
 ## Requirements
 
 - Docker and Docker Compose
 - A playlist or track URL from a supported site
-- The same host music path as dtp-tunes (`MUSIC_HOST_PATH`)
-- Matching `DTP_TUNES_INGEST_TOKEN` in both projects when scan handoff is enabled
 
 ## Quick Start
 
-1. Copy `.env.example` to `.env` and set:
-
-```bash
-MUSIC_HOST_PATH=/Users/argo/Music/Navidrome   # must match dtp-tunes
-DTP_TUNES_API_URL=http://host.docker.internal:8080
-DTP_TUNES_INGEST_TOKEN=replace-with-a-long-random-shared-secret
-```
+1. Copy `.env.example` to `.env` (defaults work for local use).
 
 2. Start:
 
 ```bash
-# Local defaults (music bind under ./data/library if MUSIC_HOST_PATH unset)
+# Local dev (web on 8546)
 docker compose -f docker-compose.local.yml up --build
 
-# Production-style compose (requires MUSIC_HOST_PATH)
+# Production-style compose with the nginx gateway (loopback)
 docker compose up --build
 ```
 
@@ -94,36 +86,21 @@ VideoDL must be running for a sync to land. YouTube bot-checks can still fail ev
 
 | Mode | Behavior |
 |------|----------|
-| **One-off** | Enqueues `mode=oneOff`, polls that job, opens `/order?jobId=…` at `readyForReview`, then `POST /queue/jobs/{id}/save` |
-| **Queue** | Enqueues `mode=queue`, resets the home form immediately, stays on `/`. Worker uses source order, tags, and saves |
+| **One-off** | Enqueues `mode=oneOff`, polls that job, opens `/order?jobId=…` at `readyForReview`, then downloads the tagged MP3s from the review page |
+| **Queue** | Enqueues `mode=queue`, resets the home form immediately, stays on `/`. Worker tags files in place and marks the job `completed`; download from Current Queue |
 
 ## Queue lifecycle
 
 ```
-queued → downloading → readyForReview          # one-off (manual save)
-queued → downloading → finalizing → completed  # queue auto-save
+queued → downloading → readyForReview          # one-off (manual review)
+queued → downloading → finalizing → completed  # queue auto-tag
 failed / cancelled                             # terminal
 ```
 
 - Startup recovers stale `downloading` / `finalizing` leases back to `queued`.
 - Cancel stops queued jobs immediately and terminates an active yt-dlp process when possible.
 - Retry requeues `failed` / `cancelled` jobs.
-- Durable state lives at `${DATA_DIR}/queue.sqlite3` (WAL). Back up that file with `data/` if you care about in-flight history.
-
-## Shared library
-
-1. Mount the **same** host folder into VideoDL RW (`/music`) and dtp-tunes RO (`/music`).
-2. dtp-tunes skips hidden staging/backup directories (names starting with `.`) so coincident scans never index partial writes.
-
-## Upload MP3s
-
-Open **Upload** in the header (`/upload`) to copy existing MP3s into the mounted library without going through yt-dlp.
-
-- Drop or choose `.mp3` files. Artist / album / year are optional; blank fields use ID3 tags, then `Unknown Artist` / `Unknown Album`.
-- Files are merged into `/music/<artist>/<album>/` (host: `$MUSIC_HOST_PATH/<artist>/<album>/`). Same-name tracks are replaced; other tracks in that album folder are kept.
-- Optional JPEG/PNG cover is embedded and written as `cover.jpg` / `cover.png`.
-- After a successful copy, VideoDL requests a DTP Tunes scan. If the scan call fails, the files are still on disk and the next periodic scan will pick them up.
-- Browser APIs do not return host filesystem paths.
+- Tagged files stay in `${DATA_DIR}/jobs/<jobId>/` until the job is removed from the queue. Durable state lives at `${DATA_DIR}/queue.sqlite3` (WAL). Back up that file with `data/` if you care about in-flight history.
 
 ## Project structure
 
@@ -133,18 +110,16 @@ dtp-videodl/
 ├── gateway/nginx.conf          # nginx reverse proxy (production)
 ├── docs/RUNTIPI_DEPLOYMENT.md  # custom domain + Traefik runbook
 ├── api/
-│   ├── main.py                 # REST + legacy endpoints
+│   ├── main.py                 # REST endpoints
 │   └── app/
-│       ├── queue_store.py       # SQLite queue
-│       ├── queue_worker.py      # Bounded workers
+│       ├── queue_store.py      # SQLite queue
+│       ├── queue_worker.py     # Bounded workers
 │       ├── download_service.py
-│       ├── library_service.py
-│       └── tunes_client.py
+│       └── library_service.py  # Track tagging, ZIP creation, cleanup
 ├── ui/
 │   ├── app/page.js             # Home (one-off + queue)
-│   ├── app/order/              # One-off review / save
+│   ├── app/order/              # One-off review / download
 │   ├── app/queue/              # Current Queue
-│   ├── app/upload/             # Direct MP3 library intake
 │   └── components/AppHeader.js
 └── data/                       # jobs/, out/, queue.sqlite3
 ```
@@ -172,4 +147,4 @@ cd ../ui && npm ci && npm run lint && npm run build
 - All processing happens locally — no cloud uploads of your media
 - Ensure you have rights to download/convert the content
 - Site terms of service and copyright laws may prohibit downloading content
-- “Completed” means files were saved to the library folder; dtp-tunes will pick them up on its next scan
+- “Completed” means the tagged files are ready in the job directory for download from Current Queue

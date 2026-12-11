@@ -35,8 +35,6 @@ tasks (dtp-os cookie sync, diagnostics). It is not exposed on the public domain.
 
 3. You own a domain and can create DNS records.
 4. Router can forward **TCP 80 and 443** to the Runtipi host.
-5. dtp-tunes is reachable from the VideoDL container for scan handoff
-   (`DTP_TUNES_API_URL`).
 
 ## DNS
 
@@ -64,8 +62,6 @@ Edit `.env` at minimum:
 | --- | --- |
 | `VIDEODL_DOMAIN` | Exact public hostname (no scheme), e.g. `videodl.example.com` |
 | `SITE_PASSWORD` | Strong password for the Next.js login gate |
-| `MUSIC_HOST_PATH` | Same host music folder as dtp-tunes |
-| `DTP_TUNES_INGEST_TOKEN` | Shared secret with dtp-tunes for scan handoff |
 
 The Runtipi overlay **overrides** `CORS_ORIGINS` and
 `NEXT_PUBLIC_API_BASE_EXTERNAL` to `https://${VIDEODL_DOMAIN}`.
@@ -132,4 +128,3 @@ VideoDL must be running on the same host as Chrome for sync to work.
 | Certificate errors | DNS not propagated, port 80 blocked | Confirm A record, ensure WAN :80/:443 reach Traefik |
 | Login loop | Wrong password | Check `SITE_PASSWORD` in `.env`, rebuild `web` service |
 | CORS errors | Stale origins | Confirm Runtipi overlay is applied; `CORS_ORIGINS` should be `https://${VIDEODL_DOMAIN}` |
-| Scan handoff fails | Token mismatch or dtp-tunes unreachable | Match `DTP_TUNES_INGEST_TOKEN`; set `DTP_TUNES_API_URL` to the dtp-tunes gateway origin reachable from Docker |
