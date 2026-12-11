@@ -79,6 +79,11 @@ pattern as sway-drive). Leave it empty for local dev with no gate.
 
 yt-dlp uses `./data/cookies/youtube.cookies.txt` when that file exists (`COOKIES_DIR`).
 
+The dtp-os Twitch panel also uses this loopback API to refresh a YouTube video catalog.
+`POST /youtube/catalog` accepts `{"channel_url": "https://www.youtube.com/@SummerDanceForever"}`.
+Poll `GET /youtube/catalog/{jobId}` for the completed `entries` of video IDs and durations
+in seconds. The export reads the public Videos tab without cookies or media downloads.
+
 **Recommended (local Chrome):** open the dtp-os toolbar → **VideoDL Cookies** → **Sync now**. Stay signed in to YouTube in that Chrome profile. Optional auto-sync every 6 hours. The extension POSTs a Netscape cookie file to `http://127.0.0.1:8545/cookies/upload` — cookies never go through the Next.js UI.
 
 **Manual:** export a Netscape `cookies.txt` and upload it on the home page.

@@ -46,6 +46,7 @@ from app.paths import (
 from app.tunes_client import ScanRequestError, request_tunes_scan
 from app.queue_worker import save_one_off_job, start_workers
 from app.sanitize import sanitize
+from app.youtube_catalog import router as youtube_catalog_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,6 +66,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="VideoDL API", lifespan=lifespan)
+app.include_router(youtube_catalog_router)
 
 cors_origins_env = os.environ.get("CORS_ORIGINS", "http://localhost:3000,http://localhost:8546")
 cors_origins = [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
