@@ -164,7 +164,10 @@ export default function OrderPage() {
         </div>
         <h2 className={styles.title}>Set Track Order & Titles</h2>
         <p className={styles.subtitle}>
-          {job.album?.title || "Untitled"} · {job.album?.artist || "Unknown artist"}
+          {(job.album?.title || "Untitled") + " · " + (job.album?.artist || "Unknown artist")}
+        </p>
+        <p className={styles.subtitle}>
+          Tagged MP3s download straight from here — nothing is saved on the server afterwards.
         </p>
 
         <div className={styles.tracksList}>
@@ -188,9 +191,7 @@ export default function OrderPage() {
                 </button>
                 <button
                   className={styles.controlButton}
-                  disabled={
-                    index === tracks.length - 1 || downloading || job.status !== "readyForReview"
-                  }
+                  disabled={index === tracks.length - 1 || downloading || job.status !== "readyForReview"}
                   onClick={() => move(index, index + 1)}
                   aria-label="Move down"
                 >

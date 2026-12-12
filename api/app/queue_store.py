@@ -81,7 +81,6 @@ def init_db(db_path: Path | None = None) -> None:
                     lease_owner TEXT,
                     lease_expires_at TEXT,
                     cancel_requested INTEGER NOT NULL DEFAULT 0,
-                    library_path TEXT,
                     manifest_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -112,7 +111,6 @@ def _row_to_job(row: sqlite3.Row | None) -> dict[str, Any] | None:
     data["retryCount"] = data.pop("retry_count")
     data["leaseOwner"] = data.pop("lease_owner")
     data["leaseExpiresAt"] = data.pop("lease_expires_at")
-    data["libraryPath"] = data.pop("library_path")
     data["createdAt"] = data.pop("created_at")
     data["updatedAt"] = data.pop("updated_at")
     data["startedAt"] = data.pop("started_at")
@@ -200,7 +198,6 @@ def update_job(job_id: str, db_path: Path | None = None, **fields: Any) -> dict[
         "leaseOwner": "lease_owner",
         "leaseExpiresAt": "lease_expires_at",
         "cancelRequested": "cancel_requested",
-        "libraryPath": "library_path",
         "coverPath": "cover_path",
         "manifest": "manifest_json",
         "startedAt": "started_at",
@@ -345,7 +342,6 @@ def retry_job(job_id: str, db_path: Path | None = None) -> dict[str, Any] | None
         finishedAt=None,
         leaseOwner=None,
         leaseExpiresAt=None,
-        libraryPath=None,
         # Keep manifest for one-off review retries that already downloaded.
         # Failed downloads should clear it; caller decides via clear_manifest.
     )
@@ -386,24 +382,11 @@ def clear_all(db_path: Path | None = None) -> list[str]:
 
 
 def recover_stale_leases(db_path: Path | None = None) -> int:
-    """On startup, put in-flight jobs back into queued and finish legacy scan-pending jobs."""
+    """On startup, put in-flight jobs back into queued."""
     init_db(db_path)
     now = _utcnow()
     with _lock:
         with _db(db_path) as conn:
-            conn.execute(
-                """
-                UPDATE jobs
-                SET status = 'completed',
-                    finished_at = COALESCE(finished_at, updated_at),
-                    error = NULL,
-                    lease_owner = NULL,
-                    lease_expires_at = NULL,
-                    updated_at = ?
-                WHERE status = 'savedScanPending'
-                """,
-                (now,),
-            )
             cur = conn.execute(
                 """
                 UPDATE jobs
@@ -446,10 +429,11 @@ def public_job(job: dict[str, Any] | None) -> dict[str, Any] | None:
         "startedAt": job["startedAt"],
         "finishedAt": job["finishedAt"],
         "hasCover": bool(job.get("coverPath")),
-        "hasLibraryPath": bool(job.get("libraryPath")),
+        "hasFiles": bool((job.get("manifest") or {}).get("tracks")),
     }
     if job.get("manifest"):
-        # Only expose track id/title, not absolute paths, until save time needs them server-side.
+        # Only expose track id/title, not absolute paths (the review page
+        # reorders and renames server-side).
         tracks = []
         for t in job["manifest"].get("tracks") or []:
             tracks.append({"id": t.get("id"), "title": t.get("title")})

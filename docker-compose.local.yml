@@ -6,21 +6,15 @@ services:
       - .env
     environment:
       DATA_DIR: /data
-      MUSIC_LIBRARY_ROOT: /music
       COOKIES_DIR: /data/cookies
       UVICORN_HOST: 0.0.0.0
       UVICORN_PORT: 8000
       CORS_ORIGINS: http://localhost:8546,http://localhost:3000
       MAX_DOWNLOAD_WORKERS: ${MAX_DOWNLOAD_WORKERS:-1}
-      DTP_TUNES_API_URL: ${DTP_TUNES_API_URL:-http://host.docker.internal:8080}
-      DTP_TUNES_INGEST_TOKEN: ${DTP_TUNES_INGEST_TOKEN:-}
     volumes:
       - ./data:/data
-      - ${MUSIC_HOST_PATH:-./data/library}:/music
     ports:
       - "127.0.0.1:8545:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "info"]
 

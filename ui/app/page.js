@@ -289,7 +289,7 @@ export default function Home() {
           progressIntervalRef.current = null;
         }
         setLoading(false);
-        setQueueMessage("Download was already saved to the library.");
+        setQueueMessage("Download finished. Grab it from Current Queue.");
         return true;
       }
     } catch (err) {
@@ -501,9 +501,9 @@ export default function Home() {
   return (
     <div className={styles.container}>
       <main className={styles.main}>
-        <h1 className={styles.title}>Playlist → Album</h1>
+        <h1 className={styles.title}>Playlist → MP3</h1>
         <p className={styles.subtitle}>
-          Download playlists and tracks from YouTube, SoundCloud, and other supported sites as tagged MP3 albums
+          Download playlists and tracks from YouTube, SoundCloud, and other supported sites as tagged MP3s you can download
         </p>
 
         <div className={styles.tabs}>

@@ -15,7 +15,7 @@ from typing import List, Optional
 from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -23,28 +23,21 @@ from pydantic import BaseModel, Field
 from app import queue_store
 from app.download_service import build_yt_dlp_cmd, kill_process
 from app.library_service import (
-    ALLOWED_COVER_TYPES,
     LibraryError,
     cleanup_job_dir,
     create_zip,
-    ingest_uploaded_mp3s,
-    library_mount_status,
     prepare_tracks,
     save_cover_bytes,
-    save_to_library,
 )
 from app.paths import (
     COOKIES_DIR,
     COOKIES_FILE,
     COOKIES_META_FILE,
     JOBS_DIR,
-    MAX_LIBRARY_UPLOAD_BYTES,
-    MAX_LIBRARY_UPLOAD_FILES,
     OUT_DIR,
     ensure_dirs,
 )
-from app.tunes_client import ScanRequestError, request_tunes_scan
-from app.queue_worker import save_one_off_job, start_workers
+from app.queue_worker import start_workers
 from app.sanitize import sanitize
 from app.youtube_catalog import router as youtube_catalog_router
 
@@ -138,26 +131,6 @@ class FinalizeResp(BaseModel):
     count: int
 
 
-class LibraryFinalizeResp(BaseModel):
-    ok: bool
-    library_path: str
-    count: int
-
-
-class LibraryStatusResp(BaseModel):
-    ready: bool
-    scanConfigured: bool
-
-
-class LibraryUploadResp(BaseModel):
-    ok: bool
-    count: int
-    artist: str
-    album: str
-    scanned: bool
-    scanError: Optional[str] = None
-
-
 class ProgressResp(BaseModel):
     job_id: str
     current: int
@@ -240,20 +213,6 @@ def _library_http(exc: LibraryError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=str(exc))
 
 
-async def _read_upload_limited(upload: UploadFile, max_bytes: int) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await upload.read(1024 * 1024)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(status_code=413, detail=f"file too large: {upload.filename or 'upload'}")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 # ---------------------------------------------------------------------------
 # Cookies / metadata (unchanged behavior)
 # ---------------------------------------------------------------------------
@@ -289,74 +248,6 @@ async def upload_cookies(file: UploadFile = File(...)):
         logger.error("Failed saving cookies file: %s", e)
         raise HTTPException(status_code=500, detail="failed to persist cookies file")
     return CookiesStatusResp(hasCookies=True, uploadedAt=uploaded_at)
-
-
-@app.get("/library/status", response_model=LibraryStatusResp)
-def library_status():
-    return LibraryStatusResp(**library_mount_status())
-
-
-@app.post("/library/upload", response_model=LibraryUploadResp)
-async def library_upload(
-    files: List[UploadFile] = File(...),
-    artist: str = Form(""),
-    album: str = Form(""),
-    year: str = Form(""),
-    cover: Optional[UploadFile] = File(None),
-):
-    if not files:
-        raise HTTPException(status_code=400, detail="at least one mp3 is required")
-    if len(files) > MAX_LIBRARY_UPLOAD_FILES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"too many files (max {MAX_LIBRARY_UPLOAD_FILES})",
-        )
-
-    uploads: list[tuple[str, bytes]] = []
-    for upload in files:
-        filename = Path(upload.filename or "").name
-        payload = await _read_upload_limited(upload, MAX_LIBRARY_UPLOAD_BYTES)
-        uploads.append((filename, payload))
-
-    cover_bytes = None
-    cover_mime = "image/jpeg"
-    if cover is not None and cover.filename:
-        cover_mime = (cover.content_type or "").lower() or "image/jpeg"
-        if cover_mime not in ALLOWED_COVER_TYPES:
-            raise HTTPException(status_code=400, detail="cover must be a jpeg or png image")
-        cover_bytes = await _read_upload_limited(cover, 8 * 1024 * 1024)
-        if not cover_bytes:
-            raise HTTPException(status_code=400, detail="cover image is empty")
-
-    try:
-        result = ingest_uploaded_mp3s(
-            uploads,
-            artist=artist or "",
-            album=album or "",
-            year=year or "",
-            cover_bytes=cover_bytes,
-            cover_mime=cover_mime,
-        )
-    except LibraryError as exc:
-        raise _library_http(exc) from exc
-
-    scanned = False
-    scan_error = None
-    try:
-        request_tunes_scan()
-        scanned = True
-    except ScanRequestError as exc:
-        logger.warning("Library upload saved but scan failed: %s", exc)
-        scan_error = str(exc)
-
-    return LibraryUploadResp(
-        ok=True,
-        count=result["count"],
-        artist=result["artist"],
-        album=result["album"],
-        scanned=scanned,
-        scanError=scan_error,
-    )
 
 
 @app.post("/metadata", response_model=MetadataResp)
@@ -463,28 +354,12 @@ def get_queue_job(job_id: str):
     return queue_store.public_job(job)
 
 
-@app.post("/queue/jobs/{job_id}/save")
-def save_queue_job(job_id: str, req: QueueSaveReq):
-    try:
-        job = save_one_off_job(
-            job_id,
-            [{"id": t.id, "title": t.title, "path": t.path} for t in req.orderedTracks],
-        )
-    except LibraryError as exc:
-        raise _library_http(exc) from exc
-    return {
-        "ok": True,
-        "job": queue_store.public_job(job),
-        "count": len(req.orderedTracks),
-    }
-
-
 @app.post("/queue/jobs/{job_id}/zip")
 def zip_queue_job(job_id: str, req: QueueSaveReq):
-    """Tag + zip a readyForReview one-off job for browser download.
+    """Tag a readyForReview one-off job and serve it for browser download.
 
-    Leaves the job in readyForReview with an updated manifest so a later
-    save still resolves the renamed files. Does not touch the library.
+    Leaves the job in readyForReview with an updated manifest so the tagged
+    files remain downloadable until the job is removed.
     """
     job = queue_store.get_job(job_id)
     if not job:
@@ -528,13 +403,6 @@ def zip_queue_job(job_id: str, req: QueueSaveReq):
     album_title = sanitize((job["album"] or {}).get("title") or "album")
     album_artist = sanitize((job["album"] or {}).get("artist") or "")
     return _serve_files_as_download(tracks, album_artist, album_title)
-    zip_path = create_zip(album_artist, album_title, tracks)
-    download_name = (
-        f"{album_artist} - {album_title}.zip" if album_artist else f"{album_title}.zip"
-    )
-    return FileResponse(
-        path=zip_path, filename=download_name, media_type="application/zip"
-    )
 
 
 def _serve_files_as_download(tracks: list[Path], album_artist: str, album_title: str):
@@ -556,26 +424,17 @@ def _serve_files_as_download(tracks: list[Path], album_artist: str, album_title:
 def download_queue_files(job_id: str):
     """Download a job's audio files while they are still on the server.
 
-    Completed jobs serve from the library; jobs awaiting review serve their
-    downloaded files. Single file returns raw MP3, several return a zip.
-    Returns 404 when the files are gone (e.g. job cleaned up).
+    Completed jobs serve their tagged files from the job directory;
+    jobs awaiting review serve their downloaded files. Single file returns
+    raw MP3, several return a zip. Returns 404 when the files are gone
+    (e.g. job cleaned up).
     """
     job = queue_store.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
     files: list[Path] = []
-    library_path = job.get("libraryPath")
-    if library_path:
-        library_dir = Path(library_path)
-        if library_dir.is_dir():
-            files = sorted(
-                p
-                for p in library_dir.iterdir()
-                if p.is_file() and p.suffix.lower() == ".mp3"
-            )
-
-    if not files and job["status"] == "readyForReview":
+    if job["status"] in {"readyForReview", "completed", "finalizing"}:
         for track in (job.get("manifest") or {}).get("tracks") or []:
             candidate = Path(track.get("path") or "")
             if candidate.is_file():
@@ -630,7 +489,10 @@ def delete_queue_job(job_id: str):
 
 @app.delete("/queue/jobs")
 def clear_finished_jobs():
+    jobs = [j for j in queue_store.list_jobs() if j["status"] in queue_store.TERMINAL_STATUSES]
     removed = queue_store.clear_terminal()
+    for job in jobs:
+        cleanup_job_dir(job["id"])
     return {"ok": True, "removed": removed}
 
 
@@ -713,22 +575,6 @@ def finalize(req: FinalizeReq):
     zip_path = create_zip(album_artist, album_title, tracks)
     cleanup_job_dir(req.job_id)
     return FinalizeResp(ok=True, zip_url=f"/download/{zip_path.name}", count=len(req.ordered_tracks))
-
-
-@app.post("/finalize/library", response_model=LibraryFinalizeResp)
-def finalize_library(req: FinalizeReq):
-    try:
-        tracks = prepare_tracks(
-            req.job_id,
-            req.album.model_dump(),
-            [t.model_dump() for t in req.ordered_tracks],
-            cover_base64=req.cover_base64,
-        )
-        library_dir = save_to_library(req.album.artist, req.album.title, tracks)
-    except LibraryError as exc:
-        raise _library_http(exc) from exc
-    cleanup_job_dir(req.job_id)
-    return LibraryFinalizeResp(ok=True, library_path=str(library_dir), count=len(req.ordered_tracks))
 
 
 @app.get("/download/{zip_name}")

@@ -5,8 +5,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import styles from "./AppHeader.module.css";
 
-export default function AppHeader({ onLogout }) {
-  const pathname = usePathname();
+export default function AppHeader({ onLogout }) {  const pathname = usePathname();
   const [activeCount, setActiveCount] = useState(0);
 
   useEffect(() => {
@@ -47,12 +46,6 @@ export default function AppHeader({ onLogout }) {
           >
             Current Queue
             {activeCount > 0 && <span className={styles.badge}>{activeCount}</span>}
-          </Link>
-          <Link
-            href="/upload"
-            className={pathname === "/upload" ? styles.active : undefined}
-          >
-            Upload
           </Link>
           {onLogout && (
             <button type="button" className={styles.logout} onClick={onLogout}>
