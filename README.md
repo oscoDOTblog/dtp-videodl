@@ -75,6 +75,9 @@ The dtp-os Twitch panel also uses this loopback API to refresh a YouTube video c
 `POST /youtube/catalog` accepts `{"channel_url": "https://www.youtube.com/@SummerDanceForever"}`.
 Poll `GET /youtube/catalog/{jobId}` for the completed `entries` of video IDs and durations
 in seconds. The export reads the public Videos tab without cookies or media downloads.
+On the public domain the same routes are proxied as `/api/youtube/catalog` (the gateway
+sends everything except `/health` to the Next.js UI, which proxies `auth`, `cookies`,
+`metadata`, `queue`, `progress`, and `youtube/catalog` to the API).
 
 **Recommended (local Chrome):** open the dtp-os toolbar → **VideoDL Cookies** → **Sync now**. Stay signed in to YouTube in that Chrome profile. Optional auto-sync every 6 hours. The extension POSTs a Netscape cookie file to `http://127.0.0.1:8545/cookies/upload` — cookies never go through the Next.js UI.
 
